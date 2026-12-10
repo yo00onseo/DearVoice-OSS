@@ -1,0 +1,14 @@
+name: dearvoice
+
+include:
+  - backend/docker-compose.yml
+
+services:
+  frontend:
+    image: dearvoice-frontend:rebuild
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+        restart: true
