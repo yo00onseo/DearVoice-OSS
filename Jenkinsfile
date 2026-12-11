@@ -4,6 +4,7 @@ pipeline {
     options {
         timestamps()
         disableConcurrentBuilds()
+        buildDiscarder(logRotator(numToKeepStr: '20'))
     }
 
     environment {
@@ -18,35 +19,67 @@ pipeline {
             }
         }
 
-        stage('Frontend Lint') {
+        stage('Prepare') {
             steps {
-                dir("${FRONTEND_DIR}") {
-                    sh 'npm ci'
-                    sh 'npm run lint'
+                script {
+                    env.SHORT_COMMIT = sh(
+                        script: 'git rev-parse --short=7 HEAD',
+                        returnStdout: true
+                    ).trim()
+
+                    env.IMAGE_TAG = "${env.BUILD_NUMBER}-${env.SHORT_COMMIT}"
+                }
+
+                echo "Build: ${env.IMAGE_TAG}"
+            }
+        }
+
+        stage('Test Frontend') {
+            steps {
+                script {
+                    docker.image('node:26').inside {
+                        dir("${FRONTEND_DIR}") {
+                            sh 'npm ci'
+                            sh 'npm run lint'
+                        }
+                    }
                 }
             }
         }
 
-        stage('Frontend Build') {
+        stage('Build Frontend') {
             steps {
-                dir("${FRONTEND_DIR}") {
-                    sh 'npm run build'
+                script {
+                    docker.image('node:26').inside {
+                        dir("${FRONTEND_DIR}") {
+                            sh 'npm ci'
+                            sh 'npm run build'
+                        }
+                    }
                 }
             }
         }
 
-        stage('Backend Check') {
+        stage('Build Backend Image') {
             steps {
-                dir("${BACKEND_DIR}") {
-                    sh 'python manage.py check'
+                script {
+                    docker.build(
+                        "dearvoice-backend:${IMAGE_TAG}",
+                        "./backend"
+                    )
                 }
             }
         }
 
-        stage('Backend Test') {
+        stage('Test Backend') {
             steps {
-                dir("${BACKEND_DIR}") {
-                    sh 'python manage.py test'
+                script {
+                    docker.image("dearvoice-backend:${IMAGE_TAG}").inside {
+                        dir("${BACKEND_DIR}") {
+                            sh 'python manage.py check'
+                            sh 'python manage.py test'
+                        }
+                    }
                 }
             }
         }
@@ -56,9 +89,11 @@ pipeline {
         success {
             echo 'CI Pipeline completed successfully.'
         }
+
         failure {
             echo 'CI Pipeline failed. Check the console output.'
         }
+
         always {
             echo 'Pipeline finished.'
         }
